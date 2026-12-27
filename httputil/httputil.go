@@ -3,7 +3,9 @@ package httputil
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -23,7 +25,8 @@ func init() {
 	formDecoder.IgnoreUnknownKeys(true)
 }
 
-// Unmarshal requests with common entity types
+// Unmarshal requests with common entity types.
+// For multipart uploads that must avoid temporary files, use [StreamMultipart].
 func Unmarshal(req *router.Request, entity interface{}, opts ...Option) error {
 	return UnmarshalWithConfig(req, entity, Config{
 		MaxMem: maxMem,
@@ -72,4 +75,27 @@ func UnmarshalWithConfig(req *router.Request, entity interface{}, conf Config) e
 
 	}
 	return nil
+}
+
+// StreamMultipart visits fields and files in request order without buffering the
+// entire form or writing temporary files. Call it before parsing the form.
+// Read each part inside visit, for example with io.Copy(dst, part). Unread data
+// is skipped before the next part. A visitor error stops processing immediately.
+func StreamMultipart(req *router.Request, visit func(*multipart.Part) error) error {
+	reader, err := (*http.Request)(req).MultipartReader()
+	if err != nil {
+		return err
+	}
+	for {
+		part, err := reader.NextPart()
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := visit(part); err != nil {
+			return err
+		}
+	}
 }
